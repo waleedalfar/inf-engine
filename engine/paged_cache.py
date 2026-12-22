@@ -250,6 +250,8 @@ class PagedLlamaKVCache:
             self.seq_lens[seq_id] = 0
             self._live_lo[seq_id] = self._sink_blocks
             return
+
+        """ normal mode allocates all blocks needed all at once """
         n = self.manager.blocks_needed(max(prompt_len, 1))
         self.block_table[seq_id] = self.manager.allocate(n)
         self.seq_lens[seq_id] = 0
@@ -257,23 +259,17 @@ class PagedLlamaKVCache:
     def ensure_slot(self, seq_id: int) -> None:
         """Guarantee room for one more token in the sequence.
 
-        Call this **before** each decode step (after prefill, not before it —
-        the initial allocation already covers the prompt).  If the current token
-        count is an exact multiple of ``block_size``, the last block is full and
-        a new physical block is appended.
+        Call this **before** each decode step. Equivalent to
+        ``ensure_slots_for(seq_id, 1)``: it compares the blocks needed against
+        the blocks held, so a sequence that already holds spare blocks is not
+        given another one.
         """
-        if self.window_ring:
-            self.ensure_slots_for(seq_id, 1)
-            return
-        length = self.seq_lens[seq_id]
-        if length > 0 and length % self.manager.block_size == 0:
-            self.block_table[seq_id].extend(self.manager.allocate(1))
+        self.ensure_slots_for(seq_id, 1)
 
     def ensure_slots_for(self, seq_id: int, n_tokens: int) -> None:
         """Guarantee room for at least ``n_tokens`` more tokens in the sequence.
 
-        Unlike ``ensure_slot`` (which only allocates at exact block boundaries),
-        this allocates however many blocks are needed so that
+        Allocates however many blocks are needed so that
         ``seq_lens[seq_id] + n_tokens`` tokens can be stored. Used by the
         speculative verify step to pre-allocate K+1 slots in one call.
         """
